@@ -156,7 +156,7 @@ export function createRelayServer(defaultRoot = process.cwd()): McpServer {
         ref: z
           .string()
           .optional()
-          .describe('Optional external reference (issue/PR/ticket ID, e.g. "T-01").'),
+          .describe('Optional external reference (issue/PR/work-item ID, e.g. "T-01").'),
         note: z
           .string()
           .optional()
