@@ -1,5 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
+import { z } from 'zod';
 import { captureGitContext, captureGitSnapshot } from './git.js';
 import { renderHandoffMarkdown } from './render.js';
 import {
@@ -20,13 +29,67 @@ export const STATE_FILE_NAME = 'state.json';
 export const HANDOFF_FILE_NAME = 'HANDOFF.md';
 export const MAX_HISTORY = 10;
 
+const TaskStatusSchema = z.enum(['open', 'in_progress', 'done', 'blocked']);
+
+const RelayHandoffSchema = z.object({
+  summary: z.string(),
+  nextSteps: z.array(z.string()),
+  blockers: z.array(z.string()),
+  decisions: z.array(z.string()),
+  branch: z.string().optional(),
+  headCommit: z.string().optional(),
+  savedAt: z.string(),
+});
+
+const RelayTaskSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  status: TaskStatusSchema,
+  ref: z.string().optional(),
+  note: z.string().optional(),
+  updatedAt: z.string(),
+});
+
+const RelayHistoryEntrySchema = z.object({
+  savedAt: z.string(),
+  branch: z.string().optional(),
+  headCommit: z.string().optional(),
+  summary: z.string(),
+  nextStepsCount: z.number().int().nonnegative(),
+});
+
+const RelayStateSchema = z.object({
+  version: z.literal(1),
+  updatedAt: z.string(),
+  current: RelayHandoffSchema.nullable(),
+  tasks: z.array(RelayTaskSchema),
+  history: z.array(RelayHistoryEntrySchema),
+});
+
+function writeFileAtomic(targetPath: string, content: string): void {
+  const tmpPath = `${targetPath}.relay.tmp.${process.pid}.${randomBytes(6).toString('hex')}`;
+  try {
+    writeFileSync(tmpPath, content, 'utf8');
+    renameSync(tmpPath, targetPath);
+  } catch (err) {
+    if (existsSync(tmpPath)) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+    throw err;
+  }
+}
+
 export function getRelayPaths(rootDir: string): {
   relayDir: string;
   statePath: string;
   handoffPath: string;
   gitignorePath: string;
 } {
-  const relayDir = path.join(rootDir, RELAY_DIR_NAME);
+  const relayDir = path.join(path.resolve(rootDir), RELAY_DIR_NAME);
   return {
     relayDir,
     statePath: path.join(relayDir, STATE_FILE_NAME),
@@ -80,17 +143,17 @@ export function readRelayState(rootDir: string): RelayState | null {
     throw new Error(`Failed to parse ${statePath}: ${reason}`);
   }
 
-  if (!parsed || typeof parsed !== 'object' || (parsed as { version?: unknown }).version !== 1) {
-    throw new Error(`Unsupported or invalid Relay State schema in ${statePath}`);
+  const validated = RelayStateSchema.safeParse(parsed);
+  if (!validated.success) {
+    const details = validated.error.issues
+      .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
+      .join('; ');
+    throw new Error(`Unsupported or invalid Relay State schema in ${statePath}: ${details}`);
   }
 
-  const candidate = parsed as Partial<RelayState>;
   return {
-    version: 1,
-    updatedAt: typeof candidate.updatedAt === 'string' ? candidate.updatedAt : new Date().toISOString(),
-    current: candidate.current ?? null,
-    tasks: Array.isArray(candidate.tasks) ? candidate.tasks : [],
-    history: Array.isArray(candidate.history) ? candidate.history.slice(0, MAX_HISTORY) : [],
+    ...validated.data,
+    history: validated.data.history.slice(0, MAX_HISTORY),
   };
 }
 
@@ -101,8 +164,8 @@ function persistRelayState(
   ensureRelayDir(rootDir);
   const { statePath, handoffPath } = getRelayPaths(rootDir);
   const markdown = renderHandoffMarkdown(state);
-  writeFileSync(statePath, `${JSON.stringify(state, null, 2)}\n`, 'utf8');
-  writeFileSync(handoffPath, `${markdown}\n`, 'utf8');
+  writeFileAtomic(statePath, `${JSON.stringify(state, null, 2)}\n`);
+  writeFileAtomic(handoffPath, `${markdown}\n`);
   return { statePath, handoffPath, markdown };
 }
 
@@ -173,21 +236,36 @@ export function saveHandoff(rootDir: string, input: SaveHandoffInput): SaveHando
         : -1;
       if (existingIndex !== -1) {
         const prev = tasks[existingIndex]!;
-        tasks[existingIndex] = {
+        const updatedTask: RelayTask = {
           ...prev,
           title,
           status: item.status ?? prev.status,
-          ref: item.ref !== undefined ? item.ref : prev.ref,
-          note: item.note !== undefined ? item.note : prev.note,
+          ...(item.ref !== undefined
+            ? item.ref.trim()
+              ? { ref: item.ref.trim() }
+              : { ref: undefined }
+            : prev.ref !== undefined
+              ? { ref: prev.ref }
+              : {}),
+          ...(item.note !== undefined
+            ? item.note.trim()
+              ? { note: item.note.trim() }
+              : { note: undefined }
+            : prev.note !== undefined
+              ? { note: prev.note }
+              : {}),
           updatedAt: now,
         };
+        if (updatedTask.ref === undefined) delete updatedTask.ref;
+        if (updatedTask.note === undefined) delete updatedTask.note;
+        tasks[existingIndex] = updatedTask;
       } else {
         tasks.push({
           id: item.id?.trim() || nextTaskId(tasks),
           title,
           status,
-          ...(item.ref ? { ref: item.ref.trim() } : {}),
-          ...(item.note ? { note: item.note.trim() } : {}),
+          ...(item.ref?.trim() ? { ref: item.ref.trim() } : {}),
+          ...(item.note?.trim() ? { note: item.note.trim() } : {}),
           updatedAt: now,
         });
       }

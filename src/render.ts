@@ -4,8 +4,12 @@ function shortHash(hash?: string): string {
   return hash ? hash.slice(0, 7) : 'none';
 }
 
+function singleLine(value: string): string {
+  return value.replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
 function escapeCell(value: string): string {
-  return value.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+  return singleLine(value).replace(/\|/g, '\\|');
 }
 
 function renderTaskRow(task: RelayTask): string {
@@ -49,7 +53,10 @@ export function renderHandoffMarkdown(state: RelayState | null, git?: GitContext
 
   if (git?.isGitRepo) {
     const hasDrift =
-      git.branchChanged || git.commitsSinceHandoff.length > 0 || git.dirtyFiles.length > 0;
+      git.branchChanged ||
+      git.diverged ||
+      git.commitsSinceHandoff.length > 0 ||
+      git.dirtyFiles.length > 0;
     if (hasDrift) {
       lines.push('');
       lines.push('## Git Drift Since Last Handoff');
@@ -58,10 +65,15 @@ export function renderHandoffMarkdown(state: RelayState | null, git?: GitContext
           `- **Branch changed:** \`${current?.branch ?? 'unknown'}\` -> \`${git.currentBranch ?? 'unknown'}\``,
         );
       }
+      if (git.diverged) {
+        lines.push(
+          '- **History diverged:** last handoff commit is not an ancestor of `HEAD` (rebased or force-pushed).',
+        );
+      }
       if (git.commitsSinceHandoff.length > 0) {
         lines.push(`- **Commits since handoff (${git.commitsSinceHandoff.length}):**`);
         for (const commit of git.commitsSinceHandoff) {
-          lines.push(`  - \`${commit.hash}\` ${commit.subject}`);
+          lines.push(`  - \`${commit.hash}\` ${singleLine(commit.subject)}`);
         }
       }
       if (git.dirtyFiles.length > 0) {
@@ -83,7 +95,7 @@ export function renderHandoffMarkdown(state: RelayState | null, git?: GitContext
     lines.push('');
     lines.push('## Next Steps');
     for (const step of current.nextSteps) {
-      lines.push(`- [ ] ${step}`);
+      lines.push(`- [ ] ${singleLine(step)}`);
     }
   }
 
@@ -91,7 +103,7 @@ export function renderHandoffMarkdown(state: RelayState | null, git?: GitContext
     lines.push('');
     lines.push('## Blockers');
     for (const blocker of current.blockers) {
-      lines.push(`- ${blocker}`);
+      lines.push(`- ${singleLine(blocker)}`);
     }
   }
 
@@ -99,7 +111,7 @@ export function renderHandoffMarkdown(state: RelayState | null, git?: GitContext
     lines.push('');
     lines.push('## Decisions');
     for (const decision of current.decisions) {
-      lines.push(`- ${decision}`);
+      lines.push(`- ${singleLine(decision)}`);
     }
   }
 
@@ -124,7 +136,9 @@ export function renderHandoffMarkdown(state: RelayState | null, git?: GitContext
         .filter(Boolean)
         .join(' ');
       const prefix = refBits ? `${entry.savedAt} (${refBits})` : entry.savedAt;
-      lines.push(`- **${prefix}:** ${entry.summary} _(${entry.nextStepsCount} next step(s))_`);
+      lines.push(
+        `- **${prefix}:** ${singleLine(entry.summary)} _(${entry.nextStepsCount} next step(s))_`,
+      );
     }
   }
 

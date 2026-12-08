@@ -279,3 +279,73 @@ describe('CLI argument parsers', () => {
     expect(() => parseTaskArgs(['set', 'R-01', 'invalid'])).toThrow(/Invalid status/i);
   });
 });
+
+describe('Hardening regressions', () => {
+  it('blocks git option injection in headCommit (e.g. --output=pwn)', () => {
+    const repo = initGitRepo();
+    saveHandoff(repo, { summary: 'Initial' });
+
+    const paths = getRelayPaths(repo);
+    const raw = JSON.parse(readFileSync(paths.statePath, 'utf8'));
+    raw.current.headCommit = '--output=pwn';
+    writeFileSync(paths.statePath, JSON.stringify(raw, null, 2), 'utf8');
+
+    const loaded = getHandoff(repo);
+    expect(loaded.git.commitsSinceHandoff).toEqual([]);
+    expect(existsSync(path.join(repo, 'pwn'))).toBe(false);
+  });
+
+  it('rejects malformed state.json via Zod validation', () => {
+    const dir = makeTempDir();
+    saveHandoff(dir, { summary: 'Valid' });
+    const paths = getRelayPaths(dir);
+
+    // Missing nested arrays in current
+    writeFileSync(
+      paths.statePath,
+      JSON.stringify({
+        version: 1,
+        updatedAt: new Date().toISOString(),
+        current: { summary: 'Broken', savedAt: new Date().toISOString() },
+        tasks: [],
+        history: [],
+      }),
+      'utf8',
+    );
+
+    expect(() => getHandoff(dir)).toThrow(/Unsupported or invalid Relay State schema/);
+  });
+
+  it('collapses multiline fields in history summary and list items when rendering Markdown', () => {
+    const dir = makeTempDir();
+    saveHandoff(dir, {
+      summary: 'First line\nSecond line\nThird line',
+      nextSteps: ['Step one\ncontinued'],
+    });
+    saveHandoff(dir, {
+      summary: 'Current session',
+      nextSteps: ['Alpha\nBeta'],
+      blockers: ['Blocker\nLine 2'],
+      decisions: ['Decision\nLine 2'],
+    });
+
+    const loaded = getHandoff(dir);
+    expect(loaded.markdown).toContain('- [ ] Alpha Beta');
+    expect(loaded.markdown).toContain('- Blocker Line 2');
+    expect(loaded.markdown).toContain('- Decision Line 2');
+    expect(loaded.markdown).toContain('First line Second line Third line _(1 next step(s))_');
+  });
+
+  it('detects diverged history when last handoff commit is no longer an ancestor of HEAD', () => {
+    const repo = initGitRepo();
+    saveHandoff(repo, { summary: 'Before amend' });
+
+    writeFileSync(path.join(repo, 'README.md'), '# Amended Repo\n', 'utf8');
+    runGit(repo, ['add', 'README.md']);
+    runGit(repo, ['commit', '--amend', '-m', 'chore: amended initial commit']);
+
+    const loaded = getHandoff(repo);
+    expect(loaded.git.diverged).toBe(true);
+    expect(loaded.markdown).toContain('History diverged');
+  });
+});

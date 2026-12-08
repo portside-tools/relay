@@ -54,6 +54,7 @@ export interface GitContext {
   dirtyFiles: string[];
   commitsSinceHandoff: CommitSummary[];
   branchChanged: boolean;
+  diverged?: boolean;
 }
 
 export interface HandoffResult {

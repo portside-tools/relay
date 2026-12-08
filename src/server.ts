@@ -1,7 +1,20 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { getHandoff, saveHandoff, updateTask } from './store.js';
+
+function readPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    ) as { version?: string };
+    return typeof pkg.version === 'string' && pkg.version.length > 0 ? pkg.version : '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+}
+
+const PKG_VERSION = readPackageVersion();
 
 const TaskStatusSchema = z.enum(['open', 'in_progress', 'done', 'blocked']);
 
@@ -25,7 +38,7 @@ function errorResult(err: unknown) {
 export function createRelayServer(defaultRoot = process.cwd()): McpServer {
   const server = new McpServer({
     name: 'relay',
-    version: '0.1.0',
+    version: PKG_VERSION,
   });
 
   server.registerTool(

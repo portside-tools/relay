@@ -70,6 +70,8 @@ export function captureGitSnapshot(rootDir: string): GitSnapshot {
   return { isGitRepo: true, branch, headCommit };
 }
 
+const GIT_SHA_PATTERN = /^[0-9a-f]{7,40}$/i;
+
 /**
  * Captures live Git Drift relative to the last saved Handoff.
  */
@@ -84,24 +86,34 @@ export function captureGitContext(
       dirtyFiles: [],
       commitsSinceHandoff: [],
       branchChanged: false,
+      diverged: false,
     };
   }
 
-  const porcelain = runGit(rootDir, ['status', '--porcelain']) ?? '';
+  const porcelain = runGit(rootDir, ['-c', 'core.quotepath=false', 'status', '--porcelain']) ?? '';
   const dirtyFiles = parsePorcelainFiles(porcelain);
 
   let commitsSinceHandoff: CommitSummary[] = [];
+  let diverged = false;
   if (
     lastHandoff?.headCommit &&
+    GIT_SHA_PATTERN.test(lastHandoff.headCommit) &&
     snapshot.headCommit &&
     lastHandoff.headCommit !== snapshot.headCommit
   ) {
+    const isAncestor =
+      runGit(rootDir, ['merge-base', '--is-ancestor', lastHandoff.headCommit, 'HEAD']) !== null;
+    if (!isAncestor) {
+      diverged = true;
+    }
+
     const logOut = runGit(rootDir, [
       'log',
       '--format=%h\t%s',
-      `${lastHandoff.headCommit}..HEAD`,
       '-n',
       '20',
+      `${lastHandoff.headCommit}..HEAD`,
+      '--',
     ]);
     if (logOut) {
       commitsSinceHandoff = parseCommitLog(logOut);
@@ -119,5 +131,6 @@ export function captureGitContext(
     dirtyFiles,
     commitsSinceHandoff,
     branchChanged,
+    diverged,
   };
 }
