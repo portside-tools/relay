@@ -1,6 +1,6 @@
 {
   "name": "@saksia/relay",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "Lightweight repo-local agent session handoff and task state CLI, MCP server, and Skill.",
   "license": "MIT",
   "repository": {
