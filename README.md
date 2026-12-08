@@ -30,8 +30,8 @@ When switching between AI coding chats, models, or IDEs on the same repository:
 ## Core Design
 
 - **Zero Git Noise by Default**: Initializing `.relay/` automatically writes `.relay/.gitignore` containing `*`, so `.relay/` never shows up in `git status` even if the host repo's root `.gitignore` doesn't mention it.
-- **Dual Representation (`state.json` + `HANDOFF.md`)**: Machine-readable `.relay/state.json` for deterministic updates and rolling history, paired with an auto-rendered `.relay/HANDOFF.md` on every save or task update.
-- **Live Git Drift Detection**: `get_handoff` inspects live git state (`currentBranch`, `currentHead`, `dirtyFiles`, `branchChanged`, and `commitsSinceHandoff` when `HEAD` moved since the last saved **Handoff**).
+- **Dual Representation (`state.json` + `HANDOFF.md`)**: Zod-validated, atomically written `.relay/state.json` for deterministic updates and rolling history, paired with an auto-rendered `.relay/HANDOFF.md` on every save or task update.
+- **Live Git Drift Detection**: `get_handoff` inspects live git state (`currentBranch`, `currentHead`, `dirtyFiles`, `branchChanged`, `diverged` after rebases/force-pushes, and `commitsSinceHandoff` when `HEAD` moved since the last saved **Handoff**).
 - **Bounded Rolling History**: Every `save_handoff` archives the previous **Handoff** into `history` (capped at the last 10 sessions) so state stays tiny and fast to load.
 - **Atomic Task Tracking**: `update_task` adds tasks with auto-generated sequential IDs (`R-01`, `R-02`, ...) or updates `status` (`open` | `in_progress` | `done` | `blocked`), `title`, `ref`, and `note`.
 
