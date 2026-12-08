@@ -1,4 +1,8 @@
-# relay â€” Repo-Local Agent Session Handoff & Task State
+<p align="center">
+  <img src="assets/relay-pixel.svg" alt="relay" width="112" height="112" />
+</p>
+
+# relay Ã¢â‚¬â€ Repo-Local Agent Session Handoff & Task State
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6?style=flat&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat&logo=node.js&logoColor=white)](https://nodejs.org/)
@@ -8,7 +12,7 @@
 [![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat&logo=githubactions&logoColor=white)](https://github.com/portside-tools/relay/actions)
 [![Agent-Agnostic](https://img.shields.io/badge/Agents-Antigravity_%7C_Claude_%7C_Cursor-6C47FF?style=flat)](https://modelcontextprotocol.io/)
 
-An agent-agnostic **CLI, MCP server, and Skill bundle** that persists lightweight, repo-local session handoffs (`.relay/state.json`), auto-renders a human-readable `.relay/HANDOFF.md`, tracks **Relay Tasks**, and detects live **Git Drift** since the last sessionâ€”with zero git noise.
+An agent-agnostic **CLI, MCP server, and Skill bundle** that persists lightweight, repo-local session handoffs (`.relay/state.json`), auto-renders a human-readable `.relay/HANDOFF.md`, tracks **Relay Tasks**, and detects live **Git Drift** since the last sessionÃ¢â‚¬â€with zero git noise.
 
 ---
 
@@ -70,7 +74,7 @@ Example `.relay/HANDOFF.md`:
 ```markdown
 # Relay Handoff
 
-**Updated:** 2026-12-08T04:30:00.000Z Â· **Branch:** `feat/auth` Â· **Commit:** `a1b2c3d`
+**Updated:** 2026-12-08T04:30:00.000Z Ã‚Â· **Branch:** `feat/auth` Ã‚Â· **Commit:** `a1b2c3d`
 
 ## Summary
 Implemented token refresh and verified unit tests.
