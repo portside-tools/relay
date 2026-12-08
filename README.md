@@ -1,14 +1,14 @@
-# relay — Repo-Local Agent Session Handoff & Task State
+# relay â€” Repo-Local Agent Session Handoff & Task State
 
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.0-3178C6?style=flat&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat&logo=node.js&logoColor=white)](https://nodejs.org/)
 [![MCP SDK](https://img.shields.io/badge/MCP-SDK_1.32-111111?style=flat&logo=modelcontextprotocol&logoColor=white)](https://modelcontextprotocol.io/)
 [![Zod](https://img.shields.io/badge/Zod-4.6-3E67B1?style=flat&logo=zod&logoColor=white)](https://zod.dev/)
 [![Vitest](https://img.shields.io/badge/Vitest-5.1-6E9F18?style=flat&logo=vitest&logoColor=white)](https://vitest.dev/)
-[![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat&logo=githubactions&logoColor=white)](https://github.com/BinongoIsrael/relay/actions)
+[![GitHub Actions](https://img.shields.io/badge/CI-GitHub_Actions-2088FF?style=flat&logo=githubactions&logoColor=white)](https://github.com/portside-tools/relay/actions)
 [![Agent-Agnostic](https://img.shields.io/badge/Agents-Antigravity_%7C_Claude_%7C_Cursor-6C47FF?style=flat)](https://modelcontextprotocol.io/)
 
-An agent-agnostic **CLI, MCP server, and Skill bundle** that persists lightweight, repo-local session handoffs (`.relay/state.json`), auto-renders a human-readable `.relay/HANDOFF.md`, tracks **Relay Tasks**, and detects live **Git Drift** since the last session—with zero git noise.
+An agent-agnostic **CLI, MCP server, and Skill bundle** that persists lightweight, repo-local session handoffs (`.relay/state.json`), auto-renders a human-readable `.relay/HANDOFF.md`, tracks **Relay Tasks**, and detects live **Git Drift** since the last sessionâ€”with zero git noise.
 
 ---
 
@@ -70,7 +70,7 @@ Example `.relay/HANDOFF.md`:
 ```markdown
 # Relay Handoff
 
-**Updated:** 2026-12-08T04:30:00.000Z · **Branch:** `feat/auth` · **Commit:** `a1b2c3d`
+**Updated:** 2026-12-08T04:30:00.000Z Â· **Branch:** `feat/auth` Â· **Commit:** `a1b2c3d`
 
 ## Summary
 Implemented token refresh and verified unit tests.
