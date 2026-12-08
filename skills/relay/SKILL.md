@@ -12,10 +12,11 @@ Use `relay`'s MCP tools to persist concise, repo-local session handoffs and task
 - Call `get_handoff` at the start of a new chat or when resuming work in a repository.
 - Review the previous **Handoff** (`summary`, `nextSteps`, `blockers`, `decisions`), open **Relay Tasks**, and live **Git Drift** (`commitsSinceHandoff`, `dirtyFiles`, `branchChanged`) before making edits.
 
-## 2. Tracking Tasks Mid-Session
+## 2. Tracking, Deleting, and Pruning Tasks Mid-Session
 
-- Call `update_task` whenever you add a new work item (omit `id` to auto-assign `R-01`, `R-02`, ...) or transition an existing task (`open`, `in_progress`, `done`, `blocked`).
-- `.relay/HANDOFF.md` is re-rendered automatically on every update.
+- Call `update_task` whenever you add a new work item (omit `id` to auto-assign `R-01`, `R-02`, ...), transition an existing task (`open`, `in_progress`, `done`, `blocked`), or remove a task (`id` + `delete: true`).
+- Call `prune_tasks` to remove all completed (`done`) tasks and keep `.relay/HANDOFF.md` crisp.
+- `.relay/HANDOFF.md` is re-rendered automatically on every update, delete, or prune.
 
 ## 3. Ending a Session or Handing Off
 

@@ -42,7 +42,8 @@ When switching between AI coding chats, models, or IDEs on the same repository:
 | Tool | When to Call | What It Returns |
 |---|---|---|
 | `get_handoff` | **Start of session / resuming work** | Current **Relay State** (or clean uninitialized payload), live **Git Drift** (`currentBranch`, `currentHead`, `dirtyFiles`, `commitsSinceHandoff`, `branchChanged`), and rendered `markdown` |
-| `update_task` | **Mid-session** (add or transition a task) | Created/updated **Relay Task** (`R-01`, `R-02`, ...), updated state, and freshly rendered `.relay/HANDOFF.md` |
+| `update_task` | **Mid-session** (add, update, or delete a task with `delete: true`) | Created/updated/deleted **Relay Task** (`R-01`, `R-02`, ...), updated state, and freshly rendered `.relay/HANDOFF.md` |
+| `prune_tasks` | **Cleanup** (remove all `done` tasks) | `removedCount`, `removedIds`, `remainingCount`, and freshly rendered `.relay/HANDOFF.md` |
 | `save_handoff` | **End of session / before switching chats** | Archived rolling **Session History** (max 10), saved **Handoff** with live git branch/commit, and rendered `.relay/HANDOFF.md` |
 
 ---
@@ -59,11 +60,14 @@ relay save --summary "Implemented token refresh" \
   --next "Run proof collect" \
   --blocker "Waiting on staging OAuth URL" \
   --decision "Store refresh tokens in httpOnly cookies" \
-  [--dir <path>] [--json]
+  [--replace-tasks] [--dir <path>] [--json]
 
-# Add or update Relay Tasks
+# Add, update, delete, or prune Relay Tasks
 relay task add "Add RLS isolation test" --ref T-01 [--note "..."] [--dir <path>]
 relay task set R-01 in_progress --note "Working on tenant policies" [--dir <path>]
+relay task set R-01 --note "Updated note without changing status" [--status done] [--title "..."] [--ref T-02]
+relay task delete R-01 [--dir <path>] [--json]
+relay task prune [--dir <path>] [--json]
 
 # Start the MCP server over stdio
 relay mcp

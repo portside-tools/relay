@@ -106,3 +106,22 @@ export interface UpdateTaskResult {
   handoffPath: string;
   markdown: string;
 }
+
+export interface DeleteTaskResult {
+  deleted: boolean;
+  deletedTask: RelayTask;
+  state: RelayState;
+  statePath: string;
+  handoffPath: string;
+  markdown: string;
+}
+
+export interface PruneTasksResult {
+  removedCount: number;
+  removedIds: string[];
+  remainingCount: number;
+  state: RelayState | null;
+  statePath: string;
+  handoffPath: string;
+  markdown: string;
+}

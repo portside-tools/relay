@@ -6,8 +6,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parseGetArgs, parseSaveArgs, parseTaskArgs } from '../src/cli.js';
 import {
   MAX_HISTORY,
+  deleteTask,
   getHandoff,
   getRelayPaths,
+  pruneDoneTasks,
   saveHandoff,
   updateTask,
 } from '../src/store.js';
@@ -221,6 +223,32 @@ describe('@saksia/relay store & handoff lifecycle', () => {
     expect(loaded.markdown).toContain('fix: trim input in parser');
     expect(loaded.markdown).toContain('`notes.txt`');
   });
+
+  it('deletes individual tasks and prunes done tasks atomically', () => {
+    const dir = makeTempDir();
+    updateTask(dir, { title: 'Task one', status: 'done' });
+    updateTask(dir, { title: 'Task two', status: 'in_progress' });
+    updateTask(dir, { title: 'Task three', status: 'done' });
+    updateTask(dir, { title: 'Task four', status: 'open' });
+
+    const deleted = deleteTask(dir, 'r-04');
+    expect(deleted.deleted).toBe(true);
+    expect(deleted.deletedTask.id).toBe('R-04');
+    expect(deleted.state.tasks.map((t) => t.id)).toEqual(['R-01', 'R-02', 'R-03']);
+    expect(readFileSync(getRelayPaths(dir).handoffPath, 'utf8')).not.toContain('Task four');
+
+    expect(() => deleteTask(dir, 'R-99')).toThrow(/not found/i);
+
+    const pruned = pruneDoneTasks(dir);
+    expect(pruned.removedCount).toBe(2);
+    expect(pruned.removedIds).toEqual(['R-01', 'R-03']);
+    expect(pruned.remainingCount).toBe(1);
+    expect(pruned.state?.tasks.map((t) => t.id)).toEqual(['R-02']);
+    const rendered = readFileSync(getRelayPaths(dir).handoffPath, 'utf8');
+    expect(rendered).toContain('Task two');
+    expect(rendered).not.toContain('Task one');
+    expect(rendered).not.toContain('Task three');
+  });
 });
 
 describe('CLI argument parsers', () => {
@@ -251,6 +279,18 @@ describe('CLI argument parsers', () => {
       nextSteps: ['Add tests', 'Deploy'],
       blockers: ['Needs key'],
       decisions: ['Use Zod 4'],
+      replaceTasks: false,
+      json: false,
+    });
+
+    expect(
+      parseSaveArgs(['--summary', 'Reset', '--decision', 'A', '--decision', 'B', '--replace-tasks']),
+    ).toEqual({
+      summary: 'Reset',
+      nextSteps: [],
+      blockers: [],
+      decisions: ['A', 'B'],
+      replaceTasks: true,
       json: false,
     });
 
@@ -275,8 +315,46 @@ describe('CLI argument parsers', () => {
       json: true,
     });
 
+    expect(
+      parseTaskArgs(['set', 'R-01', '--note', 'Only note update', '--title', 'Renamed', '--ref', 'PR-7']),
+    ).toEqual({
+      action: 'set',
+      rootDir: undefined,
+      id: 'R-01',
+      status: undefined,
+      title: 'Renamed',
+      ref: 'PR-7',
+      note: 'Only note update',
+      json: false,
+    });
+
+    expect(parseTaskArgs(['set', 'R-01', '--status', 'blocked', '--dir', './repo'])).toEqual({
+      action: 'set',
+      rootDir: './repo',
+      id: 'R-01',
+      status: 'blocked',
+      title: undefined,
+      ref: undefined,
+      note: undefined,
+      json: false,
+    });
+
+    expect(parseTaskArgs(['delete', 'R-02', '--dir', './repo', '--json'])).toEqual({
+      action: 'delete',
+      rootDir: './repo',
+      id: 'R-02',
+      json: true,
+    });
+
+    expect(parseTaskArgs(['prune', '--dir', './repo', '--json'])).toEqual({
+      action: 'prune',
+      rootDir: './repo',
+      json: true,
+    });
+
     expect(() => parseSaveArgs([])).toThrow(/--summary/i);
     expect(() => parseTaskArgs(['set', 'R-01', 'invalid'])).toThrow(/Invalid status/i);
+    expect(() => parseTaskArgs(['set', 'R-01'])).toThrow(/Missing task status/i);
   });
 });
 

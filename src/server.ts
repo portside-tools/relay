@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { getHandoff, saveHandoff, updateTask } from './store.js';
+import { deleteTask, getHandoff, pruneDoneTasks, saveHandoff, updateTask } from './store.js';
 
 function readPackageVersion(): string {
   try {
@@ -147,9 +147,9 @@ export function createRelayServer(defaultRoot = process.cwd()): McpServer {
   server.registerTool(
     'update_task',
     {
-      title: 'Add or Update Relay Task',
+      title: 'Add, Update, or Delete Relay Task',
       description:
-        'Atomically add a new Relay Task (auto-generating R-01, R-02, ... if id is omitted) or update an existing task status/title/ref/note, then re-render .relay/HANDOFF.md.',
+        'Atomically add a new Relay Task (auto-generating R-01, R-02, ... if id is omitted), update an existing task status/title/ref/note, or delete a task when delete: true, then re-render .relay/HANDOFF.md.',
       inputSchema: {
         rootDir: z
           .string()
@@ -158,7 +158,7 @@ export function createRelayServer(defaultRoot = process.cwd()): McpServer {
         id: z
           .string()
           .optional()
-          .describe('Existing task ID to update (e.g. "R-01"). Omit to auto-generate a new ID.'),
+          .describe('Existing task ID to update or delete (e.g. "R-01"). Omit to auto-generate a new ID.'),
         title: z
           .string()
           .optional()
@@ -174,13 +174,63 @@ export function createRelayServer(defaultRoot = process.cwd()): McpServer {
           .string()
           .optional()
           .describe('Optional short note or blocker context for this task.'),
+        delete: z
+          .boolean()
+          .optional()
+          .describe('When true, delete the task with the given id and re-render .relay/HANDOFF.md.'),
       },
     },
-    async ({ rootDir, id, title, status, ref, note }) => {
+    async ({ rootDir, id, title, status, ref, note, delete: shouldDelete }) => {
       try {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
+        if (shouldDelete) {
+          if (!id) {
+            throw new Error('Task id is required when delete is true.');
+          }
+          const result = deleteTask(root, id);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(result, null, 2),
+              },
+            ],
+          };
+        }
         const result = updateTask(root, { id, title, status, ref, note });
+        return {
+          content: [
+            {
+              type: 'text',
+              text: JSON.stringify(result, null, 2),
+            },
+          ],
+        };
+      } catch (err) {
+        return errorResult(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    'prune_tasks',
+    {
+      title: 'Prune Completed Relay Tasks',
+      description:
+        'Atomically remove all Relay Tasks with status "done" from .relay/state.json and re-render .relay/HANDOFF.md.',
+      inputSchema: {
+        rootDir: z
+          .string()
+          .optional()
+          .describe('Repository root directory (defaults to current working directory).'),
+      },
+    },
+    async ({ rootDir }) => {
+      try {
+        const root = rootDir ?? defaultRoot;
+        assertRootExists(root);
+        const result = pruneDoneTasks(root);
         return {
           content: [
             {

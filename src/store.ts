@@ -13,7 +13,9 @@ import { captureGitContext, captureGitSnapshot } from './git.js';
 import { renderHandoffMarkdown } from './render.js';
 import {
   TASK_STATUSES,
+  type DeleteTaskResult,
   type HandoffResult,
+  type PruneTasksResult,
   type RelayHistoryEntry,
   type RelayState,
   type RelayTask,
@@ -219,11 +221,12 @@ export function saveHandoff(rootDir: string, input: SaveHandoffInput): SaveHando
   }
   const boundedHistory = history.slice(0, MAX_HISTORY);
 
-  let tasks: RelayTask[] = existing ? existing.tasks.map((t) => ({ ...t })) : [];
+  let tasks: RelayTask[] = input.replaceTasks
+    ? []
+    : existing
+      ? existing.tasks.map((t) => ({ ...t }))
+      : [];
   if (input.tasks) {
-    if (input.replaceTasks) {
-      tasks = [];
-    }
     for (const item of input.tasks) {
       const title = item.title.trim();
       if (!title) continue;
@@ -369,6 +372,84 @@ export function updateTask(rootDir: string, input: UpdateTaskInput): UpdateTaskR
   state.updatedAt = now;
   const { statePath, handoffPath, markdown } = persistRelayState(rootDir, state);
   return { created, task, state, statePath, handoffPath, markdown };
+}
+
+/**
+ * Atomically deletes a Relay Task by ID (case-insensitive) and re-renders `.relay/HANDOFF.md`.
+ */
+export function deleteTask(rootDir: string, id: string): DeleteTaskResult {
+  const normalizedId = id.trim();
+  if (!normalizedId) {
+    throw new Error('Task ID is required when deleting a task.');
+  }
+
+  const state = readRelayState(rootDir);
+  if (!state) {
+    throw new Error(`Task "${normalizedId}" not found (no Relay State exists yet).`);
+  }
+
+  const existingIndex = state.tasks.findIndex(
+    (t) => t.id.toLowerCase() === normalizedId.toLowerCase(),
+  );
+  if (existingIndex === -1) {
+    throw new Error(`Task "${normalizedId}" not found.`);
+  }
+
+  const [deletedTask] = state.tasks.splice(existingIndex, 1);
+  state.updatedAt = new Date().toISOString();
+  const { statePath, handoffPath, markdown } = persistRelayState(rootDir, state);
+
+  return {
+    deleted: true,
+    deletedTask: deletedTask!,
+    state,
+    statePath,
+    handoffPath,
+    markdown,
+  };
+}
+
+/**
+ * Atomically removes all tasks with `status === 'done'` and re-renders `.relay/HANDOFF.md`.
+ */
+export function pruneDoneTasks(rootDir: string): PruneTasksResult {
+  const { statePath, handoffPath } = getRelayPaths(rootDir);
+  const state = readRelayState(rootDir);
+  if (!state) {
+    return {
+      removedCount: 0,
+      removedIds: [],
+      remainingCount: 0,
+      state: null,
+      statePath,
+      handoffPath,
+      markdown: renderHandoffMarkdown(null),
+    };
+  }
+
+  const removedIds: string[] = [];
+  const remaining: RelayTask[] = [];
+  for (const task of state.tasks) {
+    if (task.status === 'done') {
+      removedIds.push(task.id);
+    } else {
+      remaining.push(task);
+    }
+  }
+
+  state.tasks = remaining;
+  state.updatedAt = new Date().toISOString();
+  const persisted = persistRelayState(rootDir, state);
+
+  return {
+    removedCount: removedIds.length,
+    removedIds,
+    remainingCount: remaining.length,
+    state,
+    statePath: persisted.statePath,
+    handoffPath: persisted.handoffPath,
+    markdown: persisted.markdown,
+  };
 }
 
 export { captureGitContext, captureGitSnapshot } from './git.js';

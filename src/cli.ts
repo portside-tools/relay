@@ -12,11 +12,12 @@ export interface ParsedSaveArgs {
   nextSteps: string[];
   blockers: string[];
   decisions: string[];
+  replaceTasks: boolean;
   json: boolean;
 }
 
 export interface ParsedTaskArgs {
-  action: 'add' | 'set';
+  action: 'add' | 'set' | 'delete' | 'prune';
   rootDir?: string;
   id?: string;
   title?: string;
@@ -59,6 +60,7 @@ export function parseSaveArgs(args: string[]): ParsedSaveArgs {
     nextSteps: [],
     blockers: [],
     decisions: [],
+    replaceTasks: false,
     json: false,
   };
 
@@ -79,6 +81,8 @@ export function parseSaveArgs(args: string[]): ParsedSaveArgs {
     } else if (arg === '--decision' || arg === '-d') {
       parsed.decisions.push(takeValue(args, i, arg));
       i++;
+    } else if (arg === '--replace-tasks') {
+      parsed.replaceTasks = true;
     } else if (arg === '--json') {
       parsed.json = true;
     } else {
@@ -96,8 +100,15 @@ export function parseSaveArgs(args: string[]): ParsedSaveArgs {
 
 export function parseTaskArgs(args: string[]): ParsedTaskArgs {
   const [subcommand, ...rest] = args;
-  if (subcommand !== 'add' && subcommand !== 'set') {
-    throw new Error('Expected "relay task add <title>" or "relay task set <id> <status>".');
+  if (
+    subcommand !== 'add' &&
+    subcommand !== 'set' &&
+    subcommand !== 'delete' &&
+    subcommand !== 'prune'
+  ) {
+    throw new Error(
+      'Expected "relay task add <title>", "relay task set <id> [status]", "relay task delete <id>", or "relay task prune".',
+    );
   }
 
   const positionals: string[] = [];
@@ -156,19 +167,50 @@ export function parseTaskArgs(args: string[]): ParsedTaskArgs {
     };
   }
 
+  if (subcommand === 'delete') {
+    const [id] = positionals;
+    if (!id) {
+      throw new Error('Missing task ID. Usage: relay task delete <id> [--dir <path>] [--json]');
+    }
+    return {
+      action: 'delete',
+      rootDir,
+      id,
+      json,
+    };
+  }
+
+  if (subcommand === 'prune') {
+    if (positionals.length > 0) {
+      throw new Error(`Unexpected extra argument for task prune: ${positionals[0]}`);
+    }
+    return {
+      action: 'prune',
+      rootDir,
+      json,
+    };
+  }
+
   const [id, rawStatus] = positionals;
   if (!id) {
-    throw new Error('Missing task ID. Usage: relay task set <id> <status> [--note "..."]');
-  }
-  const statusCandidate = rawStatus ?? statusFlag;
-  if (!statusCandidate) {
     throw new Error(
-      `Missing task status. Expected one of: ${TASK_STATUSES.join(', ')}.`,
+      'Missing task ID. Usage: relay task set <id> [<status>] [--status <s>] [--title "..."] [--ref "..."] [--note "..."]',
     );
   }
-  if (!isValidTaskStatus(statusCandidate)) {
+  const statusCandidate = rawStatus ?? statusFlag;
+  if (statusCandidate !== undefined && !isValidTaskStatus(statusCandidate)) {
     throw new Error(
       `Invalid status "${statusCandidate}". Expected one of: ${TASK_STATUSES.join(', ')}.`,
+    );
+  }
+  if (
+    statusCandidate === undefined &&
+    titleFlag === undefined &&
+    ref === undefined &&
+    note === undefined
+  ) {
+    throw new Error(
+      `Missing task status or field to update. Expected one of: ${TASK_STATUSES.join(', ')} or --title/--ref/--note.`,
     );
   }
 
