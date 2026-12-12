@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { deleteTask, getHandoff, pruneDoneTasks, saveHandoff, updateTask } from './store.js';
@@ -52,18 +53,33 @@ export function createRelayServer(defaultRoot = process.cwd()): McpServer {
           .string()
           .optional()
           .describe('Repository root directory (defaults to current working directory).'),
+        includeHistory: z
+          .boolean()
+          .default(false)
+          .describe('Include rolling session history entries in the response (default false).'),
       },
     },
-    async ({ rootDir }) => {
+    async ({ rootDir, includeHistory }) => {
       try {
         const root = rootDir ?? defaultRoot;
         assertRootExists(root);
         const result = getHandoff(root);
+        const payload: Record<string, unknown> = {
+          initialized: result.initialized,
+          stateDir: path.dirname(result.statePath),
+          current: result.state?.current ?? null,
+          tasks: result.state?.tasks ?? [],
+          git: result.git,
+          historyCount: result.state?.history.length ?? 0,
+        };
+        if (includeHistory) {
+          payload.history = result.state?.history ?? [];
+        }
         return {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify(payload),
             },
           ],
         };
@@ -134,7 +150,13 @@ export function createRelayServer(defaultRoot = process.cwd()): McpServer {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify({
+                ok: true,
+                handoffPath: result.handoffPath,
+                current: result.state.current,
+                tasks: result.state.tasks,
+                historyCount: result.state.history.length,
+              }),
             },
           ],
         };
@@ -193,7 +215,12 @@ export function createRelayServer(defaultRoot = process.cwd()): McpServer {
             content: [
               {
                 type: 'text',
-                text: JSON.stringify(result, null, 2),
+                text: JSON.stringify({
+                  ok: true,
+                  deleted: result.deleted,
+                  deletedTask: result.deletedTask,
+                  taskCount: result.state.tasks.length,
+                }),
               },
             ],
           };
@@ -203,7 +230,11 @@ export function createRelayServer(defaultRoot = process.cwd()): McpServer {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify({
+                ok: true,
+                task: result.task,
+                taskCount: result.state.tasks.length,
+              }),
             },
           ],
         };
@@ -235,7 +266,12 @@ export function createRelayServer(defaultRoot = process.cwd()): McpServer {
           content: [
             {
               type: 'text',
-              text: JSON.stringify(result, null, 2),
+              text: JSON.stringify({
+                ok: true,
+                removedCount: result.removedCount,
+                removedIds: result.removedIds,
+                remainingCount: result.remainingCount,
+              }),
             },
           ],
         };

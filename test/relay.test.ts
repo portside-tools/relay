@@ -3,6 +3,8 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { parseGetArgs, parseSaveArgs, parseTaskArgs } from '../src/cli.js';
 import {
   MAX_HISTORY,
@@ -13,6 +15,7 @@ import {
   saveHandoff,
   updateTask,
 } from '../src/store.js';
+import { createRelayServer } from '../src/server.js';
 
 const tempDirs: string[] = [];
 
@@ -425,5 +428,87 @@ describe('Hardening regressions', () => {
     const loaded = getHandoff(repo);
     expect(loaded.git.diverged).toBe(true);
     expect(loaded.markdown).toContain('History diverged');
+  });
+});
+
+describe('@saksia/relay MCP server compact responses', () => {
+  it('returns minified JSON without markdown and compact payloads across all 4 tools', async () => {
+    const dir = makeTempDir();
+    const server = createRelayServer(dir);
+    const client = new Client({ name: 'test-client', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+    try {
+      const callToolJson = async (name: string, args: Record<string, unknown>) => {
+        const res = await client.callTool({ name, arguments: args });
+        const text = (res.content as Array<{ type: string; text: string }>)[0]!.text;
+        expect(text).not.toContain('\n');
+        const parsed = JSON.parse(text) as Record<string, unknown>;
+        expect(parsed).not.toHaveProperty('markdown');
+        return parsed;
+      };
+
+      const saved1 = await callToolJson('save_handoff', {
+        rootDir: dir,
+        summary: 'First session',
+        tasks: [{ title: 'Done task', status: 'done' }],
+      });
+      expect(saved1.ok).toBe(true);
+      expect(saved1).not.toHaveProperty('state');
+      expect(saved1).toHaveProperty('handoffPath');
+      expect(saved1).toHaveProperty('current');
+      expect(saved1).toHaveProperty('tasks');
+      expect(saved1.historyCount).toBe(0);
+
+      await callToolJson('save_handoff', {
+        rootDir: dir,
+        summary: 'Second session',
+      });
+
+      const handoffCompact = await callToolJson('get_handoff', { rootDir: dir });
+      expect(handoffCompact.initialized).toBe(true);
+      expect(handoffCompact).toHaveProperty('stateDir');
+      expect(handoffCompact).toHaveProperty('current');
+      expect(handoffCompact).toHaveProperty('tasks');
+      expect(handoffCompact).toHaveProperty('git');
+      expect(handoffCompact.historyCount).toBe(1);
+      expect(handoffCompact).not.toHaveProperty('history');
+
+      const handoffWithHistory = await callToolJson('get_handoff', {
+        rootDir: dir,
+        includeHistory: true,
+      });
+      expect(Array.isArray(handoffWithHistory.history)).toBe(true);
+      expect((handoffWithHistory.history as unknown[]).length).toBe(1);
+
+      const added = await callToolJson('update_task', {
+        rootDir: dir,
+        title: 'Open task',
+        status: 'open',
+      });
+      expect(added.ok).toBe(true);
+      expect(added.taskCount).toBe(2);
+      expect(added).toHaveProperty('task');
+
+      const deleted = await callToolJson('update_task', {
+        rootDir: dir,
+        id: 'R-02',
+        delete: true,
+      });
+      expect(deleted.ok).toBe(true);
+      expect(deleted.deleted).toBe(true);
+      expect(deleted).toHaveProperty('deletedTask');
+      expect(deleted.taskCount).toBe(1);
+
+      const pruned = await callToolJson('prune_tasks', { rootDir: dir });
+      expect(pruned.ok).toBe(true);
+      expect(pruned.removedCount).toBe(1);
+      expect(pruned.removedIds).toEqual(['R-01']);
+      expect(pruned.remainingCount).toBe(0);
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 });
