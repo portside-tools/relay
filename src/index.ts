@@ -81,7 +81,7 @@ async function main(): Promise<void> {
       nextSteps: parsed.nextSteps,
       blockers: parsed.blockers,
       decisions: parsed.decisions,
-      ...(parsed.tasks.length > 0 ? { tasks: parsed.tasks } : {}),
+      ...(parsed.tasks && parsed.tasks.length > 0 ? { tasks: parsed.tasks } : {}),
       replaceTasks: parsed.replaceTasks,
     });
     console.log(parsed.json ? JSON.stringify(result, null, 2) : result.markdown);

@@ -12,7 +12,7 @@ export interface ParsedSaveArgs {
   nextSteps: string[];
   blockers: string[];
   decisions: string[];
-  tasks: SaveTaskInput[];
+  tasks?: SaveTaskInput[];
   replaceTasks: boolean;
   json: boolean;
 }
@@ -91,12 +91,12 @@ export function parseGetArgs(args: string[]): ParsedGetArgs {
 
 export function parseSaveArgs(args: string[]): ParsedSaveArgs {
   let summary = '';
+  const tasks: SaveTaskInput[] = [];
   const parsed: ParsedSaveArgs = {
     summary: '',
     nextSteps: [],
     blockers: [],
     decisions: [],
-    tasks: [],
     replaceTasks: false,
     json: false,
   };
@@ -119,11 +119,11 @@ export function parseSaveArgs(args: string[]): ParsedSaveArgs {
       parsed.decisions.push(takeValue(args, i, arg));
       i++;
     } else if (arg === '--task' || arg === '-t') {
-      parsed.tasks.push({ title: takeValue(args, i, arg) });
+      tasks.push({ title: takeValue(args, i, arg) });
       i++;
     } else if (arg === '--tasks') {
       const rawTasks = takeValue(args, i, arg);
-      parsed.tasks.push(...parseTasksJson(rawTasks));
+      tasks.push(...parseTasksJson(rawTasks));
       i++;
     } else if (arg === '--replace-tasks') {
       parsed.replaceTasks = true;
@@ -139,6 +139,9 @@ export function parseSaveArgs(args: string[]): ParsedSaveArgs {
   }
 
   parsed.summary = summary.trim();
+  if (tasks.length > 0) {
+    parsed.tasks = tasks;
+  }
   return parsed;
 }
 
