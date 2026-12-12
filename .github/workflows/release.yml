@@ -30,6 +30,12 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Create GitHub Release
-        run: gh release create "${GITHUB_REF_NAME}" --generate-notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          node -e "const fs=require('node:fs');const ver=(process.env.GITHUB_REF_NAME||'').replace(/^v/,'');if(ver&&fs.existsSync('CHANGELOG.md')){const lines=fs.readFileSync('CHANGELOG.md','utf8').split(/\r?\n/);const s=lines.findIndex(l=>l.startsWith('## ['+ver+']'));if(s!==-1){const e=lines.findIndex((l,i)=>i>s&&l.startsWith('## ['));const body=lines.slice(s+1,e===-1?lines.length:e).join('\n').trim();if(body)fs.writeFileSync('.release-notes.md',body+'\n');}}"
+          if [ -s .release-notes.md ]; then
+            gh release create "${GITHUB_REF_NAME}" --notes-file .release-notes.md
+          else
+            gh release create "${GITHUB_REF_NAME}" --generate-notes
+          fi

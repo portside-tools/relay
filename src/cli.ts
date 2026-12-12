@@ -1,5 +1,5 @@
 import { isValidTaskStatus } from './store.js';
-import { TASK_STATUSES, type TaskStatus } from './types.js';
+import { TASK_STATUSES, type SaveTaskInput, type TaskStatus } from './types.js';
 
 export interface ParsedGetArgs {
   rootDir?: string;
@@ -12,6 +12,7 @@ export interface ParsedSaveArgs {
   nextSteps: string[];
   blockers: string[];
   decisions: string[];
+  tasks: SaveTaskInput[];
   replaceTasks: boolean;
   json: boolean;
 }
@@ -33,6 +34,41 @@ function takeValue(args: string[], index: number, flag: string): string {
     throw new Error(`Missing value for ${flag}`);
   }
   return val;
+}
+
+function parseTasksJson(raw: string): SaveTaskInput[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      'Invalid JSON for --tasks. Expected an array of { title, status?, id?, ref?, note? }.',
+    );
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error('Invalid --tasks value: expected a JSON array.');
+  }
+  return parsed.map((item, idx) => {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      throw new Error(`Invalid task at --tasks[${idx}]: expected an object.`);
+    }
+    const obj = item as Record<string, unknown>;
+    if (typeof obj.title !== 'string' || !obj.title.trim()) {
+      throw new Error(`Invalid task at --tasks[${idx}]: "title" must be a non-empty string.`);
+    }
+    if (obj.status !== undefined && (typeof obj.status !== 'string' || !isValidTaskStatus(obj.status))) {
+      throw new Error(
+        `Invalid status "${String(obj.status)}" at --tasks[${idx}]. Expected one of: ${TASK_STATUSES.join(', ')}.`,
+      );
+    }
+    return {
+      ...(typeof obj.id === 'string' ? { id: obj.id } : {}),
+      title: obj.title,
+      ...(typeof obj.status === 'string' ? { status: obj.status as TaskStatus } : {}),
+      ...(typeof obj.ref === 'string' ? { ref: obj.ref } : {}),
+      ...(typeof obj.note === 'string' ? { note: obj.note } : {}),
+    };
+  });
 }
 
 export function parseGetArgs(args: string[]): ParsedGetArgs {
@@ -60,6 +96,7 @@ export function parseSaveArgs(args: string[]): ParsedSaveArgs {
     nextSteps: [],
     blockers: [],
     decisions: [],
+    tasks: [],
     replaceTasks: false,
     json: false,
   };
@@ -80,6 +117,13 @@ export function parseSaveArgs(args: string[]): ParsedSaveArgs {
       i++;
     } else if (arg === '--decision' || arg === '-d') {
       parsed.decisions.push(takeValue(args, i, arg));
+      i++;
+    } else if (arg === '--task' || arg === '-t') {
+      parsed.tasks.push({ title: takeValue(args, i, arg) });
+      i++;
+    } else if (arg === '--tasks') {
+      const rawTasks = takeValue(args, i, arg);
+      parsed.tasks.push(...parseTasksJson(rawTasks));
       i++;
     } else if (arg === '--replace-tasks') {
       parsed.replaceTasks = true;
@@ -144,7 +188,7 @@ export function parseTaskArgs(args: string[]): ParsedTaskArgs {
       i++;
     } else if (arg === '--json') {
       json = true;
-    } else if (arg.startsWith('--')) {
+    } else if (arg.startsWith('-')) {
       throw new Error(`Unknown flag for task ${subcommand}: ${arg}`);
     } else {
       positionals.push(arg);
