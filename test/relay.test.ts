@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -7,6 +15,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { parseGetArgs, parseSaveArgs, parseTaskArgs } from '../src/cli.js';
 import {
+  LOCK_FILE_NAME,
   MAX_HISTORY,
   deleteTask,
   getHandoff,
@@ -14,8 +23,9 @@ import {
   pruneDoneTasks,
   saveHandoff,
   updateTask,
+  withRelayLock,
 } from '../src/store.js';
-import { createRelayServer } from '../src/server.js';
+import { assertRootExists, createRelayServer } from '../src/server.js';
 
 const tempDirs: string[] = [];
 
@@ -434,6 +444,7 @@ describe('Hardening regressions', () => {
 describe('@saksia/relay MCP server compact responses', () => {
   it('returns minified JSON without markdown and compact payloads across all 4 tools', async () => {
     const dir = makeTempDir();
+    writeFileSync(path.join(dir, 'package.json'), '{}', 'utf8');
     const server = createRelayServer(dir);
     const client = new Client({ name: 'test-client', version: '1.0.0' });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
@@ -510,5 +521,51 @@ describe('@saksia/relay MCP server compact responses', () => {
       await client.close();
       await server.close();
     }
+  });
+});
+
+describe('v0.3.1 issues (#5-#8)', () => {
+  it('acquires and releases .relay/.lock around state mutations and cleans up stale locks (#5)', () => {
+    const dir = makeTempDir();
+    const { relayDir } = getRelayPaths(dir);
+    const lockPath = path.join(relayDir, LOCK_FILE_NAME);
+
+    saveHandoff(dir, { summary: 'Initial' });
+    expect(existsSync(lockPath)).toBe(false);
+
+    let lockSeenInside = false;
+    withRelayLock(dir, () => {
+      lockSeenInside = existsSync(lockPath);
+    });
+    expect(lockSeenInside).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
+
+    // Simulate a stale lock left behind by a crashed process
+    writeFileSync(lockPath, JSON.stringify({ pid: 999999, createdAt: 0 }), 'utf8');
+    const past = new Date(Date.now() - 30_000);
+    utimesSync(lockPath, past, past);
+
+    const updated = updateTask(dir, { title: 'Recovered after stale lock' });
+    expect(updated.created).toBe(true);
+    expect(existsSync(lockPath)).toBe(false);
+  });
+
+  it('rejects multi-repo container directories lacking .git, package.json, and .relay (#6)', () => {
+    const container = makeTempDir();
+    mkdirSync(path.join(container, 'repo-a'));
+    mkdirSync(path.join(container, 'repo-b'));
+
+    expect(() => assertRootExists(container)).toThrow(/missing \.git, package\.json, and \.relay/);
+
+    const withPkg = makeTempDir();
+    writeFileSync(path.join(withPkg, 'package.json'), '{}');
+    expect(() => assertRootExists(withPkg)).not.toThrow();
+
+    const withRelay = makeTempDir();
+    mkdirSync(path.join(withRelay, '.relay'));
+    expect(() => assertRootExists(withRelay)).not.toThrow();
+
+    const withGit = initGitRepo();
+    expect(() => assertRootExists(withGit)).not.toThrow();
   });
 });

@@ -147,6 +147,13 @@ Add this snippet to your project's `AGENTS.md` / `CLAUDE.md` or global `GEMINI.m
 
 ---
 
+## Git Worktrees & Isolated Clones
+
+Because `.relay/` is gitignored by default (`.relay/.gitignore`), `git worktree` checkouts and isolated clones do not automatically share `.relay/state.json` or `.relay/HANDOFF.md`:
+
+- **Shared handoff across worktrees / subagents:** Pass the main worktree's path as `rootDir` (or `--dir <main-worktree>`) when calling `get_handoff`, `save_handoff`, `update_task`, or `prune_tasks`. State mutations are serialized via `.relay/.lock` so parallel subagents do not overwrite each other's updates.
+- **Standalone isolated clone / worktree:** If you want a worktree or clone to start with existing handoff context without sharing mutations back to the main checkout, copy `.relay/state.json` into the new directory before running `relay get`.
+
 ## Architecture
 
 1. **Types & Schema** (`src/types.ts`): Defines `RelayState` (v1), `RelayHandoff`, `RelayTask`, `RelayHistoryEntry`, and `GitContext`.
