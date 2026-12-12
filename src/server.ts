@@ -19,9 +19,17 @@ const PKG_VERSION = readPackageVersion();
 
 const TaskStatusSchema = z.enum(['open', 'in_progress', 'done', 'blocked']);
 
-function assertRootExists(rootDir: string): void {
+export function assertRootExists(rootDir: string): void {
   if (!existsSync(rootDir)) {
     throw new Error(`Repository root does not exist: ${rootDir}`);
+  }
+  const hasGit = existsSync(path.join(rootDir, '.git'));
+  const hasPkg = existsSync(path.join(rootDir, 'package.json'));
+  const hasRelay = existsSync(path.join(rootDir, '.relay'));
+  if (!hasGit && !hasPkg && !hasRelay) {
+    throw new Error(
+      `Directory does not appear to be a repository root (missing .git, package.json, and .relay): ${rootDir}. Pass a specific repository rootDir instead of a multi-repo container directory.`,
+    );
   }
 }
 

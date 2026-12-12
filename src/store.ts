@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -29,7 +30,69 @@ import {
 export const RELAY_DIR_NAME = '.relay';
 export const STATE_FILE_NAME = 'state.json';
 export const HANDOFF_FILE_NAME = 'HANDOFF.md';
+export const LOCK_FILE_NAME = '.lock';
 export const MAX_HISTORY = 10;
+
+const LOCK_TIMEOUT_MS = 5_000;
+const STALE_LOCK_MS = 10_000;
+const SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSyncMs(ms: number): void {
+  Atomics.wait(SLEEP_BUFFER, 0, 0, ms);
+}
+
+/**
+ * Acquires a short-lived exclusive `.relay/.lock` file around state mutations
+ * so parallel subagents do not overwrite each other's `.relay/state.json` updates.
+ */
+export function withRelayLock<T>(rootDir: string, fn: () => T): T {
+  ensureRelayDir(rootDir);
+  const { relayDir } = getRelayPaths(rootDir);
+  const lockPath = path.join(relayDir, LOCK_FILE_NAME);
+  const deadline = Date.now() + LOCK_TIMEOUT_MS;
+
+  while (true) {
+    try {
+      writeFileSync(
+        lockPath,
+        JSON.stringify({ pid: process.pid, createdAt: Date.now() }),
+        { flag: 'wx', encoding: 'utf8' },
+      );
+      break;
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code !== 'EEXIST') {
+        throw err;
+      }
+
+      try {
+        const st = statSync(lockPath);
+        if (Date.now() - st.mtimeMs > STALE_LOCK_MS) {
+          unlinkSync(lockPath);
+          continue;
+        }
+      } catch {
+        // Lock file may have been removed between EEXIST and statSync/unlinkSync
+        continue;
+      }
+
+      if (Date.now() >= deadline) {
+        throw new Error(`Timed out waiting for Relay lock: ${lockPath}`);
+      }
+      sleepSyncMs(25);
+    }
+  }
+
+  try {
+    return fn();
+  } finally {
+    try {
+      unlinkSync(lockPath);
+    } catch {
+      // Best-effort lock cleanup
+    }
+  }
+}
 
 const TaskStatusSchema = z.enum(['open', 'in_progress', 'done', 'blocked']);
 
@@ -205,94 +268,96 @@ export function saveHandoff(rootDir: string, input: SaveHandoffInput): SaveHando
     throw new Error('Handoff summary must be a non-empty string.');
   }
 
-  const now = new Date().toISOString();
-  const existing = readRelayState(rootDir);
-  const snapshot = captureGitSnapshot(rootDir);
+  return withRelayLock(rootDir, () => {
+    const now = new Date().toISOString();
+    const existing = readRelayState(rootDir);
+    const snapshot = captureGitSnapshot(rootDir);
 
-  const history: RelayHistoryEntry[] = existing ? [...existing.history] : [];
-  if (existing?.current) {
-    history.unshift({
-      savedAt: existing.current.savedAt,
-      branch: existing.current.branch,
-      headCommit: existing.current.headCommit,
-      summary: existing.current.summary,
-      nextStepsCount: existing.current.nextSteps.length,
-    });
-  }
-  const boundedHistory = history.slice(0, MAX_HISTORY);
+    const history: RelayHistoryEntry[] = existing ? [...existing.history] : [];
+    if (existing?.current) {
+      history.unshift({
+        savedAt: existing.current.savedAt,
+        branch: existing.current.branch,
+        headCommit: existing.current.headCommit,
+        summary: existing.current.summary,
+        nextStepsCount: existing.current.nextSteps.length,
+      });
+    }
+    const boundedHistory = history.slice(0, MAX_HISTORY);
 
-  let tasks: RelayTask[] = input.replaceTasks
-    ? []
-    : existing
-      ? existing.tasks.map((t) => ({ ...t }))
-      : [];
-  if (input.tasks) {
-    for (const item of input.tasks) {
-      const title = item.title.trim();
-      if (!title) continue;
-      const status = item.status ?? 'open';
-      if (!isValidTaskStatus(status)) {
-        throw new Error(`Invalid task status: ${String(status)}`);
-      }
-      const existingIndex = item.id
-        ? tasks.findIndex((t) => t.id.toLowerCase() === item.id!.trim().toLowerCase())
-        : -1;
-      if (existingIndex !== -1) {
-        const prev = tasks[existingIndex]!;
-        const updatedTask: RelayTask = {
-          ...prev,
-          title,
-          status: item.status ?? prev.status,
-          ...(item.ref !== undefined
-            ? item.ref.trim()
-              ? { ref: item.ref.trim() }
-              : { ref: undefined }
-            : prev.ref !== undefined
-              ? { ref: prev.ref }
-              : {}),
-          ...(item.note !== undefined
-            ? item.note.trim()
-              ? { note: item.note.trim() }
-              : { note: undefined }
-            : prev.note !== undefined
-              ? { note: prev.note }
-              : {}),
-          updatedAt: now,
-        };
-        if (updatedTask.ref === undefined) delete updatedTask.ref;
-        if (updatedTask.note === undefined) delete updatedTask.note;
-        tasks[existingIndex] = updatedTask;
-      } else {
-        tasks.push({
-          id: item.id?.trim() || nextTaskId(tasks),
-          title,
-          status,
-          ...(item.ref?.trim() ? { ref: item.ref.trim() } : {}),
-          ...(item.note?.trim() ? { note: item.note.trim() } : {}),
-          updatedAt: now,
-        });
+    let tasks: RelayTask[] = input.replaceTasks
+      ? []
+      : existing
+        ? existing.tasks.map((t) => ({ ...t }))
+        : [];
+    if (input.tasks) {
+      for (const item of input.tasks) {
+        const title = item.title.trim();
+        if (!title) continue;
+        const status = item.status ?? 'open';
+        if (!isValidTaskStatus(status)) {
+          throw new Error(`Invalid task status: ${String(status)}`);
+        }
+        const existingIndex = item.id
+          ? tasks.findIndex((t) => t.id.toLowerCase() === item.id!.trim().toLowerCase())
+          : -1;
+        if (existingIndex !== -1) {
+          const prev = tasks[existingIndex]!;
+          const updatedTask: RelayTask = {
+            ...prev,
+            title,
+            status: item.status ?? prev.status,
+            ...(item.ref !== undefined
+              ? item.ref.trim()
+                ? { ref: item.ref.trim() }
+                : { ref: undefined }
+              : prev.ref !== undefined
+                ? { ref: prev.ref }
+                : {}),
+            ...(item.note !== undefined
+              ? item.note.trim()
+                ? { note: item.note.trim() }
+                : { note: undefined }
+              : prev.note !== undefined
+                ? { note: prev.note }
+                : {}),
+            updatedAt: now,
+          };
+          if (updatedTask.ref === undefined) delete updatedTask.ref;
+          if (updatedTask.note === undefined) delete updatedTask.note;
+          tasks[existingIndex] = updatedTask;
+        } else {
+          tasks.push({
+            id: item.id?.trim() || nextTaskId(tasks),
+            title,
+            status,
+            ...(item.ref?.trim() ? { ref: item.ref.trim() } : {}),
+            ...(item.note?.trim() ? { note: item.note.trim() } : {}),
+            updatedAt: now,
+          });
+        }
       }
     }
-  }
 
-  const nextState: RelayState = {
-    version: 1,
-    updatedAt: now,
-    current: {
-      summary,
-      nextSteps: cleanList(input.nextSteps),
-      blockers: cleanList(input.blockers),
-      decisions: cleanList(input.decisions),
-      ...(snapshot.branch ? { branch: snapshot.branch } : {}),
-      ...(snapshot.headCommit ? { headCommit: snapshot.headCommit } : {}),
-      savedAt: now,
-    },
-    tasks,
-    history: boundedHistory,
-  };
+    const nextState: RelayState = {
+      version: 1,
+      updatedAt: now,
+      current: {
+        summary,
+        nextSteps: cleanList(input.nextSteps),
+        blockers: cleanList(input.blockers),
+        decisions: cleanList(input.decisions),
+        ...(snapshot.branch ? { branch: snapshot.branch } : {}),
+        ...(snapshot.headCommit ? { headCommit: snapshot.headCommit } : {}),
+        savedAt: now,
+      },
+      tasks,
+      history: boundedHistory,
+    };
 
-  const { statePath, handoffPath, markdown } = persistRelayState(rootDir, nextState);
-  return { state: nextState, statePath, handoffPath, markdown };
+    const { statePath, handoffPath, markdown } = persistRelayState(rootDir, nextState);
+    return { state: nextState, statePath, handoffPath, markdown };
+  });
 }
 
 /**
@@ -306,72 +371,74 @@ export function updateTask(rootDir: string, input: UpdateTaskInput): UpdateTaskR
     );
   }
 
-  const now = new Date().toISOString();
-  const state: RelayState = readRelayState(rootDir) ?? {
-    version: 1,
-    updatedAt: now,
-    current: null,
-    tasks: [],
-    history: [],
-  };
-
-  const normalizedId = input.id?.trim();
-  const existingIndex = normalizedId
-    ? state.tasks.findIndex((t) => t.id.toLowerCase() === normalizedId.toLowerCase())
-    : -1;
-
-  let task: RelayTask;
-  let created: boolean;
-
-  if (existingIndex !== -1) {
-    const prev = state.tasks[existingIndex]!;
-    task = {
-      ...prev,
-      title: input.title !== undefined && input.title.trim() ? input.title.trim() : prev.title,
-      status: input.status ?? prev.status,
-      ...(input.ref !== undefined
-        ? input.ref.trim()
-          ? { ref: input.ref.trim() }
-          : { ref: undefined }
-        : prev.ref !== undefined
-          ? { ref: prev.ref }
-          : {}),
-      ...(input.note !== undefined
-        ? input.note.trim()
-          ? { note: input.note.trim() }
-          : { note: undefined }
-        : prev.note !== undefined
-          ? { note: prev.note }
-          : {}),
+  return withRelayLock(rootDir, () => {
+    const now = new Date().toISOString();
+    const state: RelayState = readRelayState(rootDir) ?? {
+      version: 1,
       updatedAt: now,
+      current: null,
+      tasks: [],
+      history: [],
     };
-    if (task.ref === undefined) delete task.ref;
-    if (task.note === undefined) delete task.note;
-    state.tasks[existingIndex] = task;
-    created = false;
-  } else {
-    const title = input.title?.trim();
-    if (!title) {
-      if (normalizedId) {
-        throw new Error(`Task "${normalizedId}" not found. Provide a title to create it.`);
+
+    const normalizedId = input.id?.trim();
+    const existingIndex = normalizedId
+      ? state.tasks.findIndex((t) => t.id.toLowerCase() === normalizedId.toLowerCase())
+      : -1;
+
+    let task: RelayTask;
+    let created: boolean;
+
+    if (existingIndex !== -1) {
+      const prev = state.tasks[existingIndex]!;
+      task = {
+        ...prev,
+        title: input.title !== undefined && input.title.trim() ? input.title.trim() : prev.title,
+        status: input.status ?? prev.status,
+        ...(input.ref !== undefined
+          ? input.ref.trim()
+            ? { ref: input.ref.trim() }
+            : { ref: undefined }
+          : prev.ref !== undefined
+            ? { ref: prev.ref }
+            : {}),
+        ...(input.note !== undefined
+          ? input.note.trim()
+            ? { note: input.note.trim() }
+            : { note: undefined }
+          : prev.note !== undefined
+            ? { note: prev.note }
+            : {}),
+        updatedAt: now,
+      };
+      if (task.ref === undefined) delete task.ref;
+      if (task.note === undefined) delete task.note;
+      state.tasks[existingIndex] = task;
+      created = false;
+    } else {
+      const title = input.title?.trim();
+      if (!title) {
+        if (normalizedId) {
+          throw new Error(`Task "${normalizedId}" not found. Provide a title to create it.`);
+        }
+        throw new Error('Task title is required when adding a new task.');
       }
-      throw new Error('Task title is required when adding a new task.');
+      task = {
+        id: normalizedId || nextTaskId(state.tasks),
+        title,
+        status: input.status ?? 'open',
+        ...(input.ref?.trim() ? { ref: input.ref.trim() } : {}),
+        ...(input.note?.trim() ? { note: input.note.trim() } : {}),
+        updatedAt: now,
+      };
+      state.tasks.push(task);
+      created = true;
     }
-    task = {
-      id: normalizedId || nextTaskId(state.tasks),
-      title,
-      status: input.status ?? 'open',
-      ...(input.ref?.trim() ? { ref: input.ref.trim() } : {}),
-      ...(input.note?.trim() ? { note: input.note.trim() } : {}),
-      updatedAt: now,
-    };
-    state.tasks.push(task);
-    created = true;
-  }
 
-  state.updatedAt = now;
-  const { statePath, handoffPath, markdown } = persistRelayState(rootDir, state);
-  return { created, task, state, statePath, handoffPath, markdown };
+    state.updatedAt = now;
+    const { statePath, handoffPath, markdown } = persistRelayState(rootDir, state);
+    return { created, task, state, statePath, handoffPath, markdown };
+  });
 }
 
 /**
@@ -383,30 +450,36 @@ export function deleteTask(rootDir: string, id: string): DeleteTaskResult {
     throw new Error('Task ID is required when deleting a task.');
   }
 
-  const state = readRelayState(rootDir);
-  if (!state) {
+  if (!existsSync(getRelayPaths(rootDir).statePath)) {
     throw new Error(`Task "${normalizedId}" not found (no Relay State exists yet).`);
   }
 
-  const existingIndex = state.tasks.findIndex(
-    (t) => t.id.toLowerCase() === normalizedId.toLowerCase(),
-  );
-  if (existingIndex === -1) {
-    throw new Error(`Task "${normalizedId}" not found.`);
-  }
+  return withRelayLock(rootDir, () => {
+    const state = readRelayState(rootDir);
+    if (!state) {
+      throw new Error(`Task "${normalizedId}" not found (no Relay State exists yet).`);
+    }
 
-  const [deletedTask] = state.tasks.splice(existingIndex, 1);
-  state.updatedAt = new Date().toISOString();
-  const { statePath, handoffPath, markdown } = persistRelayState(rootDir, state);
+    const existingIndex = state.tasks.findIndex(
+      (t) => t.id.toLowerCase() === normalizedId.toLowerCase(),
+    );
+    if (existingIndex === -1) {
+      throw new Error(`Task "${normalizedId}" not found.`);
+    }
 
-  return {
-    deleted: true,
-    deletedTask: deletedTask!,
-    state,
-    statePath,
-    handoffPath,
-    markdown,
-  };
+    const [deletedTask] = state.tasks.splice(existingIndex, 1);
+    state.updatedAt = new Date().toISOString();
+    const { statePath, handoffPath, markdown } = persistRelayState(rootDir, state);
+
+    return {
+      deleted: true,
+      deletedTask: deletedTask!,
+      state,
+      statePath,
+      handoffPath,
+      markdown,
+    };
+  });
 }
 
 /**
@@ -414,8 +487,7 @@ export function deleteTask(rootDir: string, id: string): DeleteTaskResult {
  */
 export function pruneDoneTasks(rootDir: string): PruneTasksResult {
   const { statePath, handoffPath } = getRelayPaths(rootDir);
-  const state = readRelayState(rootDir);
-  if (!state) {
+  if (!existsSync(statePath)) {
     return {
       removedCount: 0,
       removedIds: [],
@@ -427,29 +499,44 @@ export function pruneDoneTasks(rootDir: string): PruneTasksResult {
     };
   }
 
-  const removedIds: string[] = [];
-  const remaining: RelayTask[] = [];
-  for (const task of state.tasks) {
-    if (task.status === 'done') {
-      removedIds.push(task.id);
-    } else {
-      remaining.push(task);
+  return withRelayLock(rootDir, () => {
+    const state = readRelayState(rootDir);
+    if (!state) {
+      return {
+        removedCount: 0,
+        removedIds: [],
+        remainingCount: 0,
+        state: null,
+        statePath,
+        handoffPath,
+        markdown: renderHandoffMarkdown(null),
+      };
     }
-  }
 
-  state.tasks = remaining;
-  state.updatedAt = new Date().toISOString();
-  const persisted = persistRelayState(rootDir, state);
+    const removedIds: string[] = [];
+    const remaining: RelayTask[] = [];
+    for (const task of state.tasks) {
+      if (task.status === 'done') {
+        removedIds.push(task.id);
+      } else {
+        remaining.push(task);
+      }
+    }
 
-  return {
-    removedCount: removedIds.length,
-    removedIds,
-    remainingCount: remaining.length,
-    state,
-    statePath: persisted.statePath,
-    handoffPath: persisted.handoffPath,
-    markdown: persisted.markdown,
-  };
+    state.tasks = remaining;
+    state.updatedAt = new Date().toISOString();
+    const persisted = persistRelayState(rootDir, state);
+
+    return {
+      removedCount: removedIds.length,
+      removedIds,
+      remainingCount: remaining.length,
+      state,
+      statePath: persisted.statePath,
+      handoffPath: persisted.handoffPath,
+      markdown: persisted.markdown,
+    };
+  });
 }
 
 export { captureGitContext, captureGitSnapshot } from './git.js';
