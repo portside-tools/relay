@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.3.1] - 2026-12-12
+
+### Features
+
+- implement v0.3.1 issues (#5-#8) (#10)
+- compact MCP responses across all relay tools (#4)
+
+### Bug Fixes
+
+- **cli:** omit empty tasks from parseSaveArgs result (#2)
+- apply 0.3.x fixes, backfill changelog, and use CHANGELOG.md in release workflow
+
 ## [0.3.0] - 2026-12-08
 
 ### Features
@@ -38,3 +50,5 @@ All notable changes to this project will be documented in this file.
   - Auto-renders `.relay/HANDOFF.md` on every save or task update with Summary, Next Steps, Blockers, Decisions, and a Tasks table.
 - **CLI, Stdio MCP Server & Agent Skill**:
   - Added `relay get`, `relay save`, `relay task add`, `relay task set`, and `relay mcp` CLI commands (`src/cli.ts`, `src/index.ts`), `get_handoff`, `save_handoff`, and `update_task` MCP tools (`src/server.ts`), `skills/relay/SKILL.md`, and the Vitest suite (`test/relay.test.ts`).
+
+[0.3.1]: https://github.com/portside-tools/relay/compare/v0.3.0...v0.3.1
